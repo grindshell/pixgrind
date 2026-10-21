@@ -1140,8 +1140,13 @@ storage without updating this section and the palette-swap design.
   - `average`: alpha-weighted, in linear light (exact round trip for flat
     areas, through a 65536-step table back to sRGB).
   - `nearest`: the pixel at the cell's center. Recovers enlarged pixel art.
-  - `dominant`: the palette index covering most of the cell, voted with
-    source pixels (transparency and what's off the image vote for 0). It
+  - `dominant`: opacity first, by coverage: a pixel is opaque when source
+    pixels opaque enough (see Alpha) cover at least half its cell, what's
+    off the image counting as transparent (the half an averaged alpha
+    needs). Then the palette index covering most of the cell, voted with
+    its opaque source pixels, ties to the lower index. With transparency
+    voting as one more index, it won cells mostly covered by several
+    similar colors, so thin parts (a rifle's tip) vanished. It
     needs the colors first, so generated colors come from the averaged
     image. Never dithered.
 - Alpha: pixels below `ALPHA_THRESHOLD` (128) become transparent; the rest

@@ -103,6 +103,8 @@ describe('resampling a region', () => {
     const indexAt = (o: number) => (source.data[o] === 255 ? 1 : 2);
     // Cells of 1.5: the first is two thirds off the image and a third red.
     expect(Array.from(dominantResample(source, 2, 1, indexAt, { x: -1, y: 0, width: 3, height: 1 }))).toEqual([0, 2]);
+    // Half off the image, half opaque: opaque.
+    expect(Array.from(dominantResample(source, 1, 1, indexAt, { x: -1, y: 0, width: 4, height: 1 }))).toEqual([1]);
     // Wholly off the image.
     expect(Array.from(dominantResample(source, 1, 1, indexAt, { x: 5, y: 0, width: 1, height: 1 }))).toEqual([0]);
   });
@@ -146,9 +148,17 @@ describe('dominantResample', () => {
     expect(Array.from(dominantResample(source, 2, 1, indexAt(source)))).toEqual([1, 2]);
   });
 
-  it('counts transparency like a color, and breaks ties toward the lower index', () => {
+  it('breaks ties toward the lower index', () => {
     const source = image(4, 1, [CLEAR, CLEAR, BLUE, RED]);
     expect(Array.from(dominantResample(source, 2, 1, indexAt(source)))).toEqual([0, 1]);
+  });
+
+  it('is opaque where opaque pixels cover at least half the cell, however their colors split', () => {
+    // Transparency covers 0.4 of the cell and each color 0.2.
+    const split = image(10, 1, [CLEAR, CLEAR, CLEAR, CLEAR, BLUE, BLUE, BLACK, BLACK, RED, RED]);
+    expect(Array.from(dominantResample(split, 1, 1, indexAt(split)))).toEqual([1]);
+    const half = image(4, 1, [CLEAR, BLUE, CLEAR, CLEAR]);
+    expect(Array.from(dominantResample(half, 2, 1, indexAt(half)))).toEqual([2, 0]);
   });
 
   it('weights pixels on the edge of a cell by how much of them it covers', () => {

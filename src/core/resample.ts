@@ -171,11 +171,14 @@ function centerOf(i: number, source: number, size: number, origin: number, exten
 }
 
 /**
- * Resizes an image (or a region of it) to `width`×`height` palette indices,
- * each pixel taking the index that covers the most of its cell. `indexAt`
- * gives a source pixel's index (0 for transparent, which takes part like
- * any other, as does what lies off the image) from its offset in
- * `image.data`. Ties go to the lower index.
+ * Resizes an image (or a region of it) to `width`×`height` palette indices.
+ * A pixel is opaque when opaque source pixels cover at least half its cell,
+ * what lies off the image counting as transparent (the half an averaged
+ * pixel's alpha needs to pass `ALPHA_THRESHOLD`), and then takes the index
+ * that covers the most of its cell. Ties go to the lower index. Deciding
+ * opacity first keeps thin parts: as one more index, transparency would win
+ * cells mostly covered by several similar colors. `indexAt` gives a source
+ * pixel's index (0 for transparent) from its offset in `image.data`.
  */
 export function dominantResample(
   image: RgbaImage,
@@ -188,15 +191,19 @@ export function dominantResample(
   const columns = axisCover(image.width, width, region.x, region.width);
   const rows = axisCover(image.height, height, region.y, region.height);
   const indices = new Uint8Array(width * height);
-  // One row of cells at a time: how much of each cell each index covers, and
-  // which indices each cell has seen, so only those need checking and clearing.
+  // One row of cells at a time: how much of each cell each opaque index and
+  // all of them cover, and which indices each cell has seen, so only those
+  // need checking and clearing.
   const votes = new Float64Array(width * 256);
+  const opaque = new Float64Array(width);
   const seen = new Uint8Array(width * 256);
   const seenCount = new Uint16Array(width);
   const vote = (x: number, index: number, weight: number) => {
+    if (index === 0) return;
     const cell = x * 256;
     if (votes[cell + index] === 0) seen[cell + seenCount[x]++] = index;
     votes[cell + index] += weight;
+    opaque[x] += weight;
   };
   for (let y = 0; y < height; y++) {
     for (let k = rows.starts[y], sy = rows.first[y]; k < rows.starts[y + 1]; k++, sy++) {
@@ -209,8 +216,6 @@ export function dominantResample(
       }
     }
     for (let x = 0; x < width; x++) {
-      const off = 1 - rows.covered[y] * columns.covered[x];
-      if (off > 1e-9) vote(x, 0, off);
       const cell = x * 256;
       let best = 0;
       let bestVotes = -1;
@@ -224,7 +229,9 @@ export function dominantResample(
         votes[cell + index] = 0;
       }
       seenCount[x] = 0;
-      indices[y * width + x] = best;
+      // Weights are shares of the cell, so an exact half may sum a hair short of it.
+      if (opaque[x] >= 0.5 - 1e-9) indices[y * width + x] = best;
+      opaque[x] = 0;
     }
   }
   return indices;

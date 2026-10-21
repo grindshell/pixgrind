@@ -67,6 +67,22 @@ describe('pixelateImage', () => {
     expect(Array.from(pixelateImage(source, options({ width: 1, height: 1, colors, sampling: 'average' })).pixels)).toEqual([3]);
   });
 
+  it('keeps thin opaque parts when sampling the dominant color, however their colors split', () => {
+    // Four shades, each a generated color: the bottom row of cells holds one each.
+    const shades = [0x804020ff, 0x904828ff, 0xa05030ff, 0xb05838ff];
+    let state = 9;
+    const random = () => (state = (state * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
+    // Cells of 10×10. Across the top row, a bar 7 pixels tall in random shades: no shade covers
+    // as much of a cell as the 3 transparent rows below the bar.
+    const rows = Array.from({ length: 20 }, (_, y) =>
+      Array.from({ length: 40 }, (_, x) => (y < 7 ? shades[Math.floor(random() * 4)] : y < 10 ? CLEAR : shades[Math.floor(x / 10)])),
+    );
+    const result = pixelateImage(enlarged(rows, 1), options({ width: 4, height: 2, sampling: 'dominant' }));
+    const [top, bottom] = [colorsOf(result).slice(0, 4), colorsOf(result).slice(4)];
+    for (const color of top) expect(shades).toContain(color);
+    expect(bottom).toEqual(shades);
+  });
+
   it('gives an empty palette for an image with nothing opaque enough', () => {
     const result = pixelateImage(enlarged([[packRgba(255, 0, 0, 20)]], 2), options({ width: 1, height: 1 }));
     expect(result.colors).toEqual([]);
