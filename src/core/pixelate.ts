@@ -1,5 +1,6 @@
 import type { Rgba } from './color.ts';
 import type { IndexedImage, RgbaImage } from './image.ts';
+import { flatResample } from './flatResample.ts';
 import { checkDocumentSize } from './pixelDocument.ts';
 import { ALPHA_THRESHOLD, colorMatcher, generatePalette, quantizeImage, type ColorMatcher, type Dither } from './quantize.ts';
 import { averageResample, dominantResample, nearestResample, type SourceRegion } from './resample.ts';
@@ -16,6 +17,12 @@ export type Sampling =
   | 'average'
   /** The palette color covering the most of the cell: crisp edges and no blended colors. Never dithered. */
   | 'dominant'
+  /**
+   * The averages, then each pixel the color standing for the most of its
+   * cell, evened out with alike neighbors and keeping thin details (see
+   * `flatResample`): flat areas and clean edges. Never dithered.
+   */
+  | 'flat'
   /** The source pixel at the cell's center: sharp but noisy. Shrinks enlarged pixel art back exactly. */
   | 'nearest';
 
@@ -31,6 +38,10 @@ export interface PixelateOptions {
   dither: Dither;
   /** 0–1. */
   ditherStrength: number;
+  /** For flat sampling (see `FlatSettings`), 0–1. */
+  flatness: number;
+  /** For flat sampling (see `FlatSettings`), 0–1. */
+  detail: number;
 }
 
 /** A pixelated image: indices into `colors`. Generated colors include only those used. */
@@ -54,7 +65,7 @@ export function createPixelator(source: RgbaImage): Pixelator {
     const { width, height, sampling } = options;
     checkDocumentSize(width, height);
     const region = options.region ?? { x: 0, y: 0, width: source.width, height: source.height };
-    // Dominant sampling votes with source pixels, but generates colors from the averages.
+    // Dominant and flat sampling compare with source pixels, but generate colors from the averages.
     const sampleKey = [width, height, region.x, region.y, region.width, region.height, sampling === 'nearest'].join();
     const resampled = () => {
       const resample = sampling === 'nearest' ? nearestResample : averageResample;
@@ -74,20 +85,28 @@ export function createPixelator(source: RgbaImage): Pixelator {
     if (colors.length === 0) return { width, height, colors: [], pixels: new Uint8Array(width * height) };
 
     const match = matcherFor(colors);
-    const pixels =
-      sampling === 'dominant'
-        ? dominantResample(
-            source,
-            width,
-            height,
-            (o) => {
-              const { data } = source;
-              return data[o + 3] < ALPHA_THRESHOLD ? 0 : match.nearest(data[o], data[o + 1], data[o + 2]);
-            },
-            region,
-          )
-        : quantizeImage(resampled(), match, options.dither, options.ditherStrength);
-    const image = { width, height, colors: [...colors], pixels };
+    let image: PixelatedImage;
+    if (sampling === 'flat') {
+      const averaged = resampled();
+      const first = { averaged, pixels: quantizeImage(averaged, match), matcher: match };
+      // Generated colors move to fit the flat areas; given ones stay as they are.
+      image = { width, height, ...flatResample(source, first, options, !options.colors, region) };
+    } else {
+      const pixels =
+        sampling === 'dominant'
+          ? dominantResample(
+              source,
+              width,
+              height,
+              (o) => {
+                const { data } = source;
+                return data[o + 3] < ALPHA_THRESHOLD ? 0 : match.nearest(data[o], data[o + 1], data[o + 2]);
+              },
+              region,
+            )
+          : quantizeImage(resampled(), match, options.dither, options.ditherStrength);
+      image = { width, height, colors: [...colors], pixels };
+    }
     return options.colors ? image : usedColorsOnly(image);
   };
 }

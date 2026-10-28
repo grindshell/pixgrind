@@ -28,7 +28,18 @@ const SPRITE = [
 ];
 
 function options(changes: Partial<PixelateOptions> = {}): PixelateOptions {
-  return { width: 3, height: 2, sampling: 'average', colors: null, colorCount: 16, dither: 'none', ditherStrength: 1, ...changes };
+  return {
+    width: 3,
+    height: 2,
+    sampling: 'average',
+    colors: null,
+    colorCount: 16,
+    dither: 'none',
+    ditherStrength: 1,
+    flatness: 0.5,
+    detail: 0.5,
+    ...changes,
+  };
 }
 
 /** The colors of the pixels, by name. */
@@ -38,7 +49,7 @@ function colorsOf({ pixels, colors }: { pixels: Uint8Array; colors: Rgba[] }): R
 
 describe('pixelateImage', () => {
   it('shrinks enlarged pixel art back exactly, in any sampling', () => {
-    for (const sampling of ['average', 'dominant', 'nearest'] as const) {
+    for (const sampling of ['average', 'dominant', 'flat', 'nearest'] as const) {
       const result = pixelateImage(enlarged(SPRITE, 5), options({ sampling }));
       expect([result.width, result.height]).toEqual([3, 2]);
       expect(colorsOf(result), sampling).toEqual(SPRITE.flat());
@@ -113,6 +124,9 @@ describe('createPixelator', () => {
       { width: 10, height: 6, dither: 'diffusion', colorCount: 4 },
       { width: 10, height: 6, sampling: 'dominant', colorCount: 4 },
       { width: 10, height: 6, sampling: 'nearest', colors: [0x000000ff, 0xffffffff] },
+      { width: 10, height: 6, sampling: 'flat', colorCount: 4 },
+      { width: 10, height: 6, sampling: 'flat', colorCount: 4, flatness: 1, detail: 0 },
+      { width: 10, height: 6, sampling: 'flat', colors: [0x000000ff, 0x808080ff, 0xffffffff] },
       { width: 8, height: 6 },
     ];
     for (const step of steps) {

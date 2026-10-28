@@ -23,10 +23,13 @@ Options (defaults are the dialog's):
   -o, --out <folder>     where the results go (required; made if missing)
   --width <n>            result width (64)
   --height <n>           result height (64)
-  --sampling <mode>      average | dominant | nearest (average)
+  --sampling <mode>      average | dominant | flat | nearest (average)
+  --flatness <0-100>     flat sampling: how much areas even out, in percent (50)
+  --detail <0-100>       flat sampling: how much thin details are kept, in percent (50)
   --colors <n>           colors to generate from each image (16)
   --palette <file>       use a .hex, .gpl or .pal palette instead of generating
-  --dither <mode>        none | ordered | diffusion (none)
+  --dither <mode>        none | ordered | diffusion (none; dominant and flat
+                         sampling are never dithered)
   --strength <0-100>     dithering strength, in percent (50)
   -h, --help             show this`;
 
@@ -37,7 +40,7 @@ Options (defaults are the dialog's):
  */
 const MAX_SOURCE_PIXELS = 8192 * 8192;
 
-const SAMPLINGS: readonly Sampling[] = ['average', 'dominant', 'nearest'];
+const SAMPLINGS: readonly Sampling[] = ['average', 'dominant', 'flat', 'nearest'];
 const DITHERS: readonly Dither[] = ['none', 'ordered', 'diffusion'];
 
 class UsageError extends Error {}
@@ -79,6 +82,8 @@ async function main(args: string[]): Promise<number> {
       width: { type: 'string', default: '64' },
       height: { type: 'string', default: '64' },
       sampling: { type: 'string', default: 'average' },
+      flatness: { type: 'string', default: '50' },
+      detail: { type: 'string', default: '50' },
       colors: { type: 'string', default: '16' },
       palette: { type: 'string' },
       dither: { type: 'string', default: 'none' },
@@ -101,6 +106,11 @@ async function main(args: string[]): Promise<number> {
   const colorCount = integer('colors', values.colors, 1, MAX_PALETTE_COLORS);
   const dither = oneOf('dither', values.dither, DITHERS);
   const ditherStrength = integer('strength', values.strength, 0, 100) / 100;
+  if (dither !== 'none' && (sampling === 'dominant' || sampling === 'flat')) {
+    console.error(`warning: ${sampling} sampling picks whole palette colors, so --dither is ignored`);
+  }
+  const flatness = integer('flatness', values.flatness, 0, 100) / 100;
+  const detail = integer('detail', values.detail, 0, 100) / 100;
   let colors: Rgba[] | null = null;
   if (values.palette) {
     const path = resolve(base, values.palette);
@@ -126,7 +136,7 @@ async function main(args: string[]): Promise<number> {
     const name = basename(input);
     try {
       const source = await decodePng(readFileSync(input), MAX_SOURCE_PIXELS);
-      const result = createPixelator(source)({ width, height, sampling, colors, colorCount, dither, ditherStrength });
+      const result = createPixelator(source)({ width, height, sampling, colors, colorCount, dither, ditherStrength, flatness, detail });
       writeFileSync(targets[i], await encodeIndexedPng(result, result.colors));
       if (Math.abs((source.width * height) / (source.height * width) - 1) > 0.01) {
         console.error(`warning: ${name} is ${source.width}×${source.height}, stretched to ${width}×${height}`);

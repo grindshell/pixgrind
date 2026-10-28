@@ -22,6 +22,10 @@ const SAMPLINGS: Record<Sampling, { label: string; note: string }> = {
     label: 'Dominant color',
     note: 'Each pixel takes the palette color covering most of its patch. Crisp edges and no blended colors, but small details can vanish.',
   },
+  flat: {
+    label: 'Flat colors',
+    note: 'Each pixel takes the color most of its patch is, evened out with neighbors that look alike: flat areas and clean edges that keep thin details, like hand-made pixel art.',
+  },
   nearest: {
     label: 'Center pixel',
     note: "Each pixel takes the image pixel at its patch's center. Sharp but noisy; shrinks enlarged pixel art back exactly.",
@@ -46,6 +50,10 @@ interface Settings {
   dither: Dither;
   /** 0–1. */
   ditherStrength: number;
+  /** 0–1, for flat sampling. */
+  flatness: number;
+  /** 0–1, for flat sampling. */
+  detail: number;
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -56,6 +64,8 @@ const DEFAULT_SETTINGS: Settings = {
   colorCount: 16,
   dither: 'none',
   ditherStrength: 0.5,
+  flatness: 0.5,
+  detail: 0.5,
 };
 
 /** Size slider resolution. Its scale is logarithmic, so small sizes get as much travel as large ones. */
@@ -269,6 +279,18 @@ export function createPixelateDialog(editor: Editor, library: PaletteLibrary): P
     schedule();
   });
   const samplingNote = el('p', 'panel-note');
+  const flatness = slider('Flatness', 0, 100, (value) => {
+    settings.flatness = value / 100;
+    flatness.set(value, `${value}%`);
+    schedule();
+  });
+  flatness.row.title = 'How much areas even out: more merges noise and small steps of shading into flat areas';
+  const detail = slider('Detail', 0, 100, (value) => {
+    settings.detail = value / 100;
+    detail.set(value, `${value}%`);
+    schedule();
+  });
+  detail.row.title = 'How much thin lines and small highlights count, so they survive when they cover little of a pixel';
 
   let saved: SavedPalette[] = [];
   const paletteSelect = el('select', 'select');
@@ -328,14 +350,18 @@ export function createPixelateDialog(editor: Editor, library: PaletteLibrary): P
   const syncControls = () => {
     samplingSelect.value = settings.sampling;
     samplingNote.textContent = SAMPLINGS[settings.sampling].note;
+    const flat = settings.sampling === 'flat';
+    flatness.row.hidden = detail.row.hidden = !flat;
+    flatness.set(Math.round(settings.flatness * 100), `${Math.round(settings.flatness * 100)}%`);
+    detail.set(Math.round(settings.detail * 100), `${Math.round(settings.detail * 100)}%`);
     countRow.hidden = paletteSelect.value !== 'generate';
     countField.set(settings.colorCount);
-    const dominant = settings.sampling === 'dominant';
+    const undithered = settings.sampling === 'dominant' || flat;
     ditherSelect.value = settings.dither;
-    ditherSelect.disabled = dominant;
-    strength.row.hidden = dominant || settings.dither === 'none';
+    ditherSelect.disabled = undithered;
+    strength.row.hidden = undithered || settings.dither === 'none';
     strength.set(Math.round(settings.ditherStrength * 100), `${Math.round(settings.ditherStrength * 100)}%`);
-    ditherNote.textContent = dominant ? 'Dominant color sampling picks whole palette colors, so it isn’t dithered.' : '';
+    ditherNote.textContent = undithered ? `${SAMPLINGS[settings.sampling].label} sampling picks whole palette colors, so it isn’t dithered.` : '';
   };
 
   /* ---- Preview ---- */
@@ -356,6 +382,8 @@ export function createPixelateDialog(editor: Editor, library: PaletteLibrary): P
         colorCount: settings.colorCount,
         dither: settings.dither,
         ditherStrength: settings.ditherStrength,
+        flatness: settings.flatness,
+        detail: settings.detail,
       });
       status.textContent = '';
     } catch (error) {
@@ -485,7 +513,7 @@ export function createPixelateDialog(editor: Editor, library: PaletteLibrary): P
       fieldRow(keep.label, fitButton),
       cellNote,
     ),
-    section('Sampling', samplingSelect, samplingNote),
+    section('Sampling', samplingSelect, flatness.row, detail.row, samplingNote),
     section('Colors', paletteSelect, countRow, swatches, colorsNote),
     section('Dithering', ditherSelect, strength.row, ditherNote),
   );

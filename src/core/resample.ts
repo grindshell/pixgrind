@@ -20,7 +20,7 @@ export interface SourceRegion {
 }
 
 /** Which source pixels each output pixel's cell covers along one axis, and by how much. */
-interface AxisCover {
+export interface AxisCover {
   /** The first source pixel in each output pixel's cell. */
   first: Int32Array;
   /** Where each output pixel's weights start in `weights`, and end at the next one's start. */
@@ -35,7 +35,7 @@ interface AxisCover {
 }
 
 /** Cells of `size` output pixels over `extent` source pixels from `origin`, on an axis `source` pixels long. */
-function axisCover(source: number, size: number, origin: number, extent: number): AxisCover {
+export function axisCover(source: number, size: number, origin: number, extent: number): AxisCover {
   const first = new Int32Array(size);
   const starts = new Int32Array(size + 1);
   const covered = new Float64Array(size);
@@ -57,7 +57,7 @@ function axisCover(source: number, size: number, origin: number, extent: number)
   return { first, starts, weights: Float64Array.from(weights), covered };
 }
 
-function checkSize(width: number, height: number, region: SourceRegion): void {
+export function checkSize(width: number, height: number, region: SourceRegion): void {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
     throw new RangeError(`Invalid size ${width}×${height}`);
   }
@@ -66,7 +66,7 @@ function checkSize(width: number, height: number, region: SourceRegion): void {
   }
 }
 
-function wholeImage(image: RgbaImage): SourceRegion {
+export function wholeImage(image: RgbaImage): SourceRegion {
   return { x: 0, y: 0, width: image.width, height: image.height };
 }
 

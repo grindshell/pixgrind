@@ -121,8 +121,9 @@ Built so far:
 - Pixelate dialog: a live preview beside the original, and:
   - Size: width and height (up to the image's size and 1024), keep
     proportions, a size slider for the longer side, Fit side.
-  - Sampling: average (in linear light), dominant palette color, or center
-    pixel.
+  - Sampling: average (in linear light), dominant palette color, flat colors
+    (a second pass against the original: flat areas, clean edges, thin
+    details kept; Flatness and Detail strengths), or center pixel.
   - Colors: generated from the image (2–255, median cut + k-means), the
     current palette, a built-in or a saved one.
   - Dithering: none, ordered (Bayer 8×8) or error diffusion
@@ -198,6 +199,16 @@ Follow-ups:
   - Runs on the main thread. Fine for previews (tens of ms; ~100 ms at
     1024 px and 255 colors from a 2 MP image), but a worker would keep huge
     images smooth.
+  - Flat sampling redoes everything on every change: ~200 ms at 64² and
+    ~600 ms at 512² from a 1.5 MP image (Node, 2026-10-20). Flatness only
+    affects settling and later rounds, so keeping the weights, votes,
+    candidates and first costs across Flatness changes would make that
+    slider quicker.
+  - Flat sampling keeps a thin detail in its own color only when the palette
+    has one near it; generated colors come from the averages, which a thin
+    line barely darkens. Generating from detail-weighted averages plus a
+    k-means round on the source fixed that, but turned textured shadows
+    near-black at 16 colors, so it would need its own control.
   - Cropping in the dialog (today: whole image, or a reference where it's
     placed).
   - Adjustments before quantizing (contrast, saturation, brightness), an
@@ -303,7 +314,8 @@ src/
                  ↔ indices, upscale, flatten), resample (average, dominant
                  and center-pixel downsampling, of a region), quantize
                  (generated palettes, nearest-color matching, dithering),
-                 pixelate (the pipeline), extrusion (packed extrusions
+                 flatResample (flat sampling's second pass), pixelate (the
+                 pipeline), extrusion (packed extrusions
                  and shapes, cells, side view cell edits, autoShape), model
                  (voxel runs by quarter, views and slices, mesh), meshWeld
                  (manifold welding for watertight export),
@@ -1149,6 +1161,46 @@ storage without updating this section and the palette-swap design.
     similar colors, so thin parts (a rifle's tip) vanished. It
     needs the colors first, so generated colors come from the averaged
     image. Never dithered.
+  - `flat` (`core/flatResample.ts`): a second pass over `average` + nearest
+    colors that compares with the original, for hand-made pixel art's flat
+    colors. Never dithered; see Flat sampling below.
+- Flat sampling, from the first pass (the averages, their nearest colors):
+  - Each pixel chooses among candidates: transparency, and for it and its 8
+    neighbors their first-pass colors and the two colors most of their
+    cells' source pixels are nearest (`candidateSets`, ascending, 0 first).
+    That covers whatever a neighbor can become.
+  - Costs (`measure`): how much of the cell a candidate fails to stand for.
+    Each source pixel costs a color its distance (`colorDistance` / 9) up to
+    `reach` (1.5 palette gaps, `paletteSpread`, at least 8), so edges take
+    a side instead of a blend, and stray far pixels (texture) have no say.
+    Pixels out of every candidate's reach that make up most of a cell
+    (`FAR_SHARES`) are a feature in a color the palette only roughly has:
+    they count as halfway in their nearest's reach. Opaque against
+    transparent costs 4 × reach (`ALPHA_MISS`), so coverage decides
+    silhouettes even when no color fits.
+  - Detail: each source pixel's weight is its cover times (its deviation
+    from the blurred first pass + 0.001) ^ (2 × detail), the range kernel
+    of Weber et al.'s detail-preserving downscaling (2016). At λ = 1 a
+    two-tone cell's sides weigh alike, so the blur (neighbors) tips it
+    toward whichever side stands out. Weights come from a table
+    (`detailWeights`) and are kept per source pixel and cell
+    (`keptWeights`, up to 2²⁴ of them).
+  - Smoothing: a contrast-sensitive Potts term, `2 × flatness × reach / 8`
+    per differing neighbor, times the neighbor's pull: exp(−distance /
+    2 gap²) between first-pass averages (`pulls`; 1 between transparent
+    ones, 0 across the silhouette). Minimized by iterated conditional modes
+    (`settle`) from each pixel's own cheapest candidate (`choose`, ties to
+    the first pass; from the first pass itself, a thin line it missed could
+    never appear one pixel at a time). Later sweeps visit only pixels whose
+    neighbors moved.
+  - Generated colors are refined over 3 rounds: each moves to the average of
+    the source pixels it stands for (in its pixels' cells, within reach and
+    nearest it among the cell's candidates), then pixels are chosen again.
+    They come back deduplicated and sorted dark to light. Given colors stay
+    as they are (one round).
+  - Tested in `flatResample.test.ts`: edges without blends, noise evened
+    out, thin lines kept only with detail, features in off-palette colors,
+    refined colors, transparency and silhouettes.
 - Alpha: pixels below `ALPHA_THRESHOLD` (128) become transparent; the rest
   are matched as opaque.
 - `generatePalette`: median cut over the opaque colors, splitting the box
@@ -1188,7 +1240,9 @@ storage without updating this section and the palette-swap design.
   or folders of them, each written as an 8-bit indexed PNG of the same name
   to `--out` (`io/png.ts`'s `encodeIndexedPng`: entry 0 transparent, then
   the result's colors). Options mirror the dialog and default to its
-  defaults. It refuses, before writing anything, an `--out` that would
+  defaults (`--flatness`/`--detail` for flat sampling; `--dither` with
+  dominant or flat sampling warns that it's ignored). It refuses, before
+  writing anything, an `--out` that would
   replace a source or two inputs sharing a name. Under `pnpm pixelate`,
   relative paths resolve against the caller's directory (`INIT_CWD`).
   - Its decode (`decodePng`) is exact; the dialog's is not. Canvases
