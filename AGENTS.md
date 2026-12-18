@@ -262,6 +262,10 @@ pnpm add <pkg>       # runtime dependency
 pnpm add -D <pkg>    # dev dependency
 ```
 
+The same commands are in `yio.md` for the `yio` task runner (`yio` lists
+them; `yio check` runs typecheck, build and test). Its scripts run in bash,
+so on Windows that needs Git Bash. Keep it in step with `package.json`.
+
 Before calling a task done: `pnpm typecheck`, `pnpm build` and `pnpm test`
 pass (`build` checks the app only, not `src/cli`). For UI changes,
 also check the behavior in a browser (see Verifying in the browser).
