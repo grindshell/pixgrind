@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +43,36 @@ describe('pixelate command', () => {
     expect(at(3, 3)).toEqual([0, 0, 255, 255]);
   });
 
+  it('thins outlines that came out doubled, when asked', async () => {
+    // As in the pipeline's test: a dark ring around skin, crossed by a dark line that comes out doubled at 12×12.
+    const sprite = join(dir, 'sprite');
+    mkdirSync(sprite);
+    const pixels = Uint8Array.from({ length: 60 * 60 }, (_, i) => {
+      const [x, y] = [i % 60, Math.floor(i / 60)];
+      if (x < 5 || y < 5 || x >= 55 || y >= 55) return 0;
+      return x < 10 || y < 10 || x >= 50 || y >= 50 || (y >= 22 && y <= 28) ? 1 : 2;
+    });
+    writeFileSync(join(sprite, 'ring.png'), await encodeIndexedPng({ width: 60, height: 60, pixels }, [0x1a1c2cff, 0xf4c8a0ff]));
+    const out = join(dir, 'out');
+    const darkAt = async (y: number) => {
+      const { data } = await decodePng(readFileSync(join(out, 'ring.png')), 1 << 20);
+      return data[(y * 12 + 5) * 4] === 0x1a;
+    };
+    const palette = join(dir, 'ring.hex');
+    writeFileSync(palette, '1a1c2c\nf4c8a0\n');
+    const common = ['--out', out, '--width', '12', '--height', '12', '--sampling', 'dominant', '--palette', palette];
+    expect(run(...common, sprite).stdout).not.toContain('outline');
+    expect([await darkAt(4), await darkAt(5)]).toEqual([true, true]);
+    const result = run(...common, '--outline', 'auto', sprite);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toContain('outline #1a1c2c');
+    expect([await darkAt(4), await darkAt(5)]).toEqual([false, true]);
+    // A source without an outline says so: an opaque one has no silhouette for one.
+    const tile = join(dir, 'tile.png');
+    writeFileSync(tile, await encodeIndexedPng({ width: 8, height: 8, pixels: new Uint8Array(64).fill(1) }, [0x1a1c2cff]));
+    expect(run('--out', out, '--width', '4', '--height', '4', '--outline', 'auto', tile).stderr).toContain('tile.png: no outline found');
+  });
+
   it('refuses to write over its sources, before writing anything', () => {
     const before = readFileSync(source);
     const result = run('--out', dir, source);
@@ -57,5 +87,8 @@ describe('pixelate command', () => {
     const result = run('--out', out, '--colors', '0', source);
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('--colors must be a whole number from 1 to 255');
+    const outline = run('--out', out, '--outline', 'dark', source);
+    expect(outline.status).toBe(2);
+    expect(outline.stderr).toContain('--outline must be auto, off or a color');
   });
 });

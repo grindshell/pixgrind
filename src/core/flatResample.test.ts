@@ -33,6 +33,7 @@ function options(changes: Partial<PixelateOptions>): PixelateOptions {
     ditherStrength: 1,
     flatness: 0.5,
     detail: 0.5,
+    outline: 'off',
     ...changes,
   };
 }

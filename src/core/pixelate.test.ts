@@ -38,6 +38,7 @@ function options(changes: Partial<PixelateOptions> = {}): PixelateOptions {
     ditherStrength: 1,
     flatness: 0.5,
     detail: 0.5,
+    outline: 'off',
     ...changes,
   };
 }
@@ -100,6 +101,71 @@ describe('pixelateImage', () => {
     expect(Array.from(result.pixels)).toEqual([0]);
   });
 
+  it('thins an outline that came out doubled, keeping the pixels it covered more of', () => {
+    const [dark, skin] = [0x1a1c2cff, 0xf4c8a0ff];
+    // A 12×12 sprite in cells of 5: transparent around a dark ring, skin inside, crossed by a dark
+    // line 7 pixels thick across rows 22–28, 3 of them in the 5th row of cells and 4 in the 6th.
+    const rows = Array.from({ length: 60 }, (_, y) =>
+      Array.from({ length: 60 }, (_, x) => {
+        if (x < 5 || y < 5 || x >= 55 || y >= 55) return CLEAR;
+        if (x < 10 || y < 10 || x >= 50 || y >= 50) return dark;
+        return y >= 22 && y <= 28 ? dark : skin;
+      }),
+    );
+    const source = enlarged(rows, 1);
+    const base = options({ width: 12, height: 12, sampling: 'dominant', colors: [dark, skin] });
+    const row = (result: { pixels: Uint8Array; colors: Rgba[] }, y: number) => colorsOf(result).slice(y * 12 + 2, y * 12 + 10);
+    const doubled = pixelateImage(source, base);
+    expect([row(doubled, 4), row(doubled, 5)]).toEqual([Array(8).fill(dark), Array(8).fill(dark)]);
+    expect(doubled.outline).toBeUndefined();
+    for (const outline of ['auto', 0x000000ff] as const) {
+      const thinned = pixelateImage(source, { ...base, outline });
+      expect(thinned.outline, String(outline)).toBe(dark);
+      expect([row(thinned, 4), row(thinned, 5)], String(outline)).toEqual([Array(8).fill(skin), Array(8).fill(dark)]);
+      // Only those pixels changed.
+      expect(colorsOf(thinned).filter((color, i) => color !== colorsOf(doubled)[i])).toHaveLength(8);
+    }
+  });
+
+  it('keeps the row of a stroke it covered more of when the same fill goes around its ends', () => {
+    const [dark, skin] = [0x1a1c2cff, 0xf4c8a0ff];
+    // A dark stroke across rows 20–27 inside the ring, short of it at both ends: all of the 5th row
+    // of cells, 60% of the 6th; then the same down 2 pixels: 60% of the 5th, all of the 6th.
+    const sprite = (top: number) =>
+      enlarged(
+        Array.from({ length: 60 }, (_, y) =>
+          Array.from({ length: 60 }, (_, x) => {
+            if (x < 5 || y < 5 || x >= 55 || y >= 55) return CLEAR;
+            if (x < 10 || y < 10 || x >= 50 || y >= 50) return dark;
+            return x >= 15 && x <= 44 && y >= top && y <= top + 7 ? dark : skin;
+          }),
+        ),
+        1,
+      );
+    const settings = options({ width: 12, height: 12, sampling: 'dominant', colors: [dark, skin], outline: 'auto' });
+    const row = (result: { pixels: Uint8Array; colors: Rgba[] }, y: number) => colorsOf(result).slice(y * 12 + 3, y * 12 + 9);
+    const covered = pixelateImage(sprite(20), settings);
+    expect([row(covered, 4), row(covered, 5)]).toEqual([Array(6).fill(dark), Array(6).fill(skin)]);
+    const lower = pixelateImage(sprite(22), settings);
+    expect([row(lower, 4), row(lower, 5)]).toEqual([Array(6).fill(skin), Array(6).fill(dark)]);
+  });
+
+  it('thins the color nearest the one asked for among those the image uses', () => {
+    const [black, blue, peach] = [0x000000ff, 0x1d2b53ff, 0xffccaaff];
+    // A doubled dark blue stroke on peach, mapped to a palette whose black goes unused.
+    const rows = Array.from({ length: 60 }, (_, y) =>
+      Array.from({ length: 60 }, (_, x) => (x < 5 || y < 5 || x >= 55 || y >= 55 ? CLEAR : x < 10 || y < 10 || x >= 50 || y >= 50 || (y >= 22 && y <= 28) ? blue : peach)),
+    );
+    const result = pixelateImage(enlarged(rows, 1), options({ width: 12, height: 12, sampling: 'dominant', colors: [black, blue, peach], outline: black }));
+    expect(result.colors).toEqual([black, blue, peach]);
+    expect(result.outline).toBe(blue);
+    expect(colorsOf(result).slice(4 * 12 + 2, 4 * 12 + 10)).toEqual(Array(8).fill(peach));
+    // With nothing painted, there's nothing to thin.
+    const empty = pixelateImage(enlarged([[CLEAR, CLEAR]], 4), options({ width: 2, height: 1, colors: [black, blue], outline: black }));
+    expect(empty.outline).toBeUndefined();
+    expect(Array.from(empty.pixels)).toEqual([0, 0]);
+  });
+
   it('refuses sizes a document can’t have', () => {
     const source = enlarged(SPRITE, 1);
     expect(() => pixelateImage(source, options({ width: 0 }))).toThrow(RangeError);
@@ -127,6 +193,13 @@ describe('createPixelator', () => {
       { width: 10, height: 6, sampling: 'flat', colorCount: 4 },
       { width: 10, height: 6, sampling: 'flat', colorCount: 4, flatness: 1, detail: 0 },
       { width: 10, height: 6, sampling: 'flat', colors: [0x000000ff, 0x808080ff, 0xffffffff] },
+      { width: 10, height: 6, sampling: 'flat', colors: [0x000000ff, 0x808080ff, 0xffffffff], outline: 0x000000ff },
+      { width: 10, height: 6, sampling: 'flat', colors: [0x000000ff, 0x808080ff, 0xffffffff], outline: 'auto' },
+      { width: 10, height: 6, sampling: 'nearest', colorCount: 4, outline: 0x000000ff },
+      // 255 colors to generate, and black alone (0x000000ff, which is 255 too), both ways.
+      { width: 8, height: 6, colorCount: 255 },
+      { width: 8, height: 6, colors: [0x000000ff] },
+      { width: 8, height: 6, colorCount: 255 },
       { width: 8, height: 6 },
     ];
     for (const step of steps) {

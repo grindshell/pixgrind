@@ -1,4 +1,4 @@
-import { alpha, blue, green, red, toHex } from '../core/color.ts';
+import { alpha, blue, green, red, toHex, type Rgba } from '../core/color.ts';
 import type { RgbaImage } from '../core/image.ts';
 import { BUILTIN_PALETTES, MAX_PALETTE_COLORS, type Palette } from '../core/palette.ts';
 import { createPixelator, type PixelatedImage, type Pixelator, type Sampling } from '../core/pixelate.ts';
@@ -54,6 +54,8 @@ interface Settings {
   flatness: number;
   /** 0–1, for flat sampling. */
   detail: number;
+  /** Thin the outline where it came out doubled. */
+  thinOutline: boolean;
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -66,6 +68,7 @@ const DEFAULT_SETTINGS: Settings = {
   ditherStrength: 0.5,
   flatness: 0.5,
   detail: 0.5,
+  thinOutline: false,
 };
 
 /** Size slider resolution. Its scale is logarithmic, so small sizes get as much travel as large ones. */
@@ -347,6 +350,25 @@ export function createPixelateDialog(editor: Editor, library: PaletteLibrary): P
   });
   const ditherNote = el('p', 'panel-note');
 
+  /** The outline's color when picked, else null to find it. Each image starts with null. */
+  let outlineColor: Rgba | null = null;
+  const thin = checkbox('Thin doubled outlines', (on) => {
+    settings.thinOutline = on;
+    syncControls();
+    schedule();
+  });
+  thin.label.title = 'Where the outline came out 2 pixels thick, keep the pixel it covered more of';
+  const autoOutline = textButton('Auto', () => {
+    outlineColor = null;
+    schedule();
+  });
+  autoOutline.title = 'Find the outline: the dark color the silhouette is drawn in';
+  const outlineSwatches = el('div', 'outline-swatches');
+  outlineSwatches.setAttribute('role', 'group');
+  outlineSwatches.setAttribute('aria-label', 'Outline color');
+  const outlineRow = fieldRow(autoOutline, outlineSwatches);
+  const outlineNote = el('p', 'panel-note');
+
   const syncControls = () => {
     samplingSelect.value = settings.sampling;
     samplingNote.textContent = SAMPLINGS[settings.sampling].note;
@@ -362,6 +384,8 @@ export function createPixelateDialog(editor: Editor, library: PaletteLibrary): P
     strength.row.hidden = undithered || settings.dither === 'none';
     strength.set(Math.round(settings.ditherStrength * 100), `${Math.round(settings.ditherStrength * 100)}%`);
     ditherNote.textContent = undithered ? `${SAMPLINGS[settings.sampling].label} sampling picks whole palette colors, so it isn’t dithered.` : '';
+    thin.input.checked = settings.thinOutline;
+    outlineRow.hidden = outlineNote.hidden = !settings.thinOutline;
   };
 
   /* ---- Preview ---- */
@@ -384,6 +408,7 @@ export function createPixelateDialog(editor: Editor, library: PaletteLibrary): P
         ditherStrength: settings.ditherStrength,
         flatness: settings.flatness,
         detail: settings.detail,
+        outline: settings.thinOutline ? (outlineColor ?? 'auto') : 'off',
       });
       status.textContent = '';
     } catch (error) {
@@ -401,6 +426,7 @@ export function createPixelateDialog(editor: Editor, library: PaletteLibrary): P
       resultCaption.textContent = '';
       swatches.replaceChildren();
       colorsNote.textContent = '';
+      drawOutline([]);
       return;
     }
     const { pixels, colors } = result;
@@ -435,7 +461,43 @@ export function createPixelateDialog(editor: Editor, library: PaletteLibrary): P
       resultCaption.textContent = `Pixelated · ${result.width}×${result.height} · ${count}`;
       colorsNote.textContent =
         palette && usedColors.length < colors.length ? `Uses ${usedColors.length} of the palette's ${colors.length} colors.` : '';
+      drawOutline(usedColors);
     }
+  };
+
+  /** The outline's color choices (the result's colors) and which is the outline. */
+  const drawOutline = (usedColors: Rgba[]) => {
+    const outline = result?.outline;
+    autoOutline.setAttribute('aria-pressed', String(outlineColor === null));
+    // Kept while the colors stay, so a picked swatch keeps the focus.
+    const shown = [...outlineSwatches.children].map((swatch) => (swatch as HTMLElement).dataset.color);
+    if (shown.join() !== usedColors.map(toHex).join()) {
+      outlineSwatches.replaceChildren(
+        ...usedColors.map((color) => {
+          const swatch = el('button', 'swatch outline-swatch');
+          swatch.type = 'button';
+          swatch.dataset.color = toHex(color);
+          swatch.style.background = toHex(color);
+          swatch.title = toHex(color);
+          swatch.setAttribute('aria-label', `Outline ${toHex(color)}`);
+          swatch.addEventListener('click', () => {
+            outlineColor = color;
+            schedule();
+          });
+          return swatch;
+        }),
+      );
+    }
+    for (const swatch of outlineSwatches.children) {
+      swatch.setAttribute('aria-pressed', String(outline !== undefined && (swatch as HTMLElement).dataset.color === toHex(outline)));
+    }
+    outlineNote.textContent = !result
+      ? ''
+      : outline === undefined
+        ? 'No outline found: it needs a dark color drawn as lines around the figure, against transparency or a plain background. Click its color to thin it anyway.'
+        : outlineColor === null
+          ? `The outline is ${toHex(outline)}, found automatically. Click another color if that's wrong.`
+          : `The outline is ${toHex(outline)}.`;
   };
 
   /** Shows the original, scaled down by the browser without a canvas its full size (a photo's would take tens of MB). */
@@ -516,6 +578,7 @@ export function createPixelateDialog(editor: Editor, library: PaletteLibrary): P
     section('Sampling', samplingSelect, flatness.row, detail.row, samplingNote),
     section('Colors', paletteSelect, countRow, swatches, colorsNote),
     section('Dithering', ditherSelect, strength.row, ditherNote),
+    section('Outline', thin.label, outlineRow, outlineNote),
   );
   const body = el('div', 'dialog-body');
   body.append(previews, controls);
@@ -548,6 +611,7 @@ export function createPixelateDialog(editor: Editor, library: PaletteLibrary): P
     pixelator = createPixelator(next.image);
     result = null;
     outcome = null;
+    outlineColor = null;
     subtitle.textContent = `${next.name} · ${next.width}×${next.height}`;
     note.textContent = noteText ?? '';
     note.hidden = !noteText;

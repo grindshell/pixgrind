@@ -866,6 +866,19 @@ body,
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
 }
 
+.outline-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.swatch.outline-swatch {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
 @media (max-width: 860px) {
   .dialog-body {
     grid-template-columns: minmax(0, 1fr);

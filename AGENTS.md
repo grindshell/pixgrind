@@ -128,6 +128,10 @@ Built so far:
     current palette, a built-in or a saved one.
   - Dithering: none, ordered (Bayer 8×8) or error diffusion
     (Floyd–Steinberg), with a strength.
+  - Outline: Thin doubled outlines (off by default) thins the outline to 1
+    pixel where it came out 2 thick. Its color is found automatically
+    (Auto) or picked from the result's colors; a note says which, or that
+    none was found.
   - Open as new image, or Add as layer (on the side being edited, its colors
     added to the palette). Both undoable. Settings are remembered for the
     session.
@@ -211,8 +215,20 @@ Follow-ups:
     near-black at 16 colors, so it would need its own control.
   - Cropping in the dialog (today: whole image, or a reference where it's
     placed).
-  - Adjustments before quantizing (contrast, saturation, brightness), an
-    outline pass, and saving a generated palette straight to the library.
+  - Adjustments before quantizing (contrast, saturation, brightness), and
+    saving a generated palette straight to the library.
+  - Outline thinning:
+    - One outline color (and colors next to indistinguishable from it).
+      Selective outlines (each area outlined in a darker shade of its own)
+      aren't thinned.
+    - It thins what the sampling drew; it doesn't close gaps. Dominant
+      sampling drops lines thinner than half a cell, and average sampling
+      blends thin lines into mid tones rather than doubling them, so
+      thinning does most after flat or dominant sampling. Closing gaps (or
+      guiding flat sampling's line choice) would be a next step.
+    - Sources that are pixel art at 2× or more get their chunky lines and
+      dark spots thinned too (it's opt-in).
+    - Fillets are found only between straight lines (4 pixels each way).
 - Files:
   - Save in place with the File System Access API where available (today
     every save is a new download).
@@ -318,7 +334,8 @@ src/
                  ↔ indices, upscale, flatten), resample (average, dominant
                  and center-pixel downsampling, of a region), quantize
                  (generated palettes, nearest-color matching, dithering),
-                 flatResample (flat sampling's second pass), pixelate (the
+                 flatResample (flat sampling's second pass), outline
+                 (finding and thinning outlines), pixelate (the
                  pipeline), extrusion (packed extrusions
                  and shapes, cells, side view cell edits, autoShape), model
                  (voxel runs by quarter, views and slices, mesh), meshWeld
@@ -1145,10 +1162,13 @@ storage without updating this section and the palette-swap design.
 
 ### Pixelating images
 
-- The pipeline is pure (`core/pixelate.ts`), in three steps:
+- The pipeline is pure (`core/pixelate.ts`), in three steps and an
+  optional fourth:
   1. Resample (`core/resample.ts`) to the size.
   2. Choose colors: given, or generated (`generatePalette`).
   3. Map to them (`quantizeImage`), maybe dithered.
+  4. Thin the outline where it came out doubled (`core/outline.ts`; see
+     Outline thinning below).
 - Resampling: each output pixel covers a cell of the source, usually
   fractional; edge pixels count by how much of them the cell covers
   (`axisCover`). The cells can span a `SourceRegion` instead of the whole
@@ -1226,6 +1246,62 @@ storage without updating this section and the palette-swap design.
   inputs, so the dialog's live preview redoes only what an option change
   affects. Generated colors are cut to those used (`usedColorsOnly`); given
   palettes stay whole.
+- **Outline thinning** (`core/outline.ts`, `PixelateOptions.outline`: off,
+  `'auto'` or a color): a source outline thinner than a cell comes out 1
+  pixel where it falls inside a cell and 2 where it straddles two.
+  `thinOutline` thins the doubled parts back to 1 pixel.
+  - The outline is one palette color (`findOutline`'s, or of the colors the
+    image uses, the one nearest the color asked for: `nearestLabel`), plus
+    colors within about 6 levels per channel of it (`outlineLabels`):
+    sampling can split one in two. Measured on the references, split
+    outlines' colors were at most 3 levels apart and neighbors in a ramp
+    of shades 10 or more; at 12, a canopy's dark greens passed as an
+    outline.
+  - `findOutline` needs a silhouette. The outside is transparency plus a
+    color filling ¾ of the image's border (`outsideLabels`; never the
+    outline itself). It picks the color whose group (it and the colors
+    `outlineLabels` counts with it) most of the silhouette's edge is drawn
+    in, if that's at least a quarter of it, drawn as lines there (at least
+    half outside 3×3 blocks of the group) and at least 24 levels darker on
+    average than what the group borders inside (`isOutline`; borders
+    within the group don't count). Ties go to the color with more of the
+    edge itself, and at most 8 groups are checked. Tiles and scenes have
+    none.
+  - Only doubled pixels may go: in a 2×2 block of outline, or the corner of
+    an L whose diagonal is open (so staircases come out pixel perfect).
+    Kept: dark areas (3×3 blocks), the silhouette (outline pixels touching
+    the outside or the image's edge), details (pieces within 3×3 on their
+    own, or dots with a 2×2 block touching the rest at one corner where it
+    doesn't carry on straight past them: an eye by a brow), square corners
+    of thin lines, and a pixel of each line end (`keepEnds`).
+  - Simple-point thinning: a pixel goes only if that changes no
+    8-connected piece of outline and no 4-connected piece of the rest
+    (`NEIGHBORHOODS`), and not when it ends a line or a straight line needs
+    it (`STRAIGHT`: the middle of a T). Pixels are retried as their
+    neighbors go, and so are pixels 2 away along each axis (a square
+    corner whose arm that cut short), so one run leaves nothing to thin.
+  - Order: the pixel the outline covered less goes first. Coverage is the
+    guide's average (the resampled averages; computed for center-pixel
+    sampling too) projected onto the line from the side's color to the
+    outline's in linear light, averaged over removable pixels within 2 on
+    the same side (region, color and facing the same way, `sidesOf`: a
+    stroke with open ends has one region on both sides) so straight lines
+    don't zigzag, in steps of 1/256. Ties go top to bottom, left to right.
+  - Fillets, silhouette pixels in the inside corner between two straight
+    lines (a ladder's rung and rail) with the outside on their two other
+    sides, go first, to the outside. Neighbors that leaves on the
+    silhouette stay, unless they're fillets in turn.
+  - A removed pixel takes the label most of its side neighbors have, ties
+    to the one nearest the guide.
+  - `PixelatedImage.outline` is the color thinned (another outline color
+    left in the result when thinning took all of the chosen one's pixels).
+    The pixelator keys its cached result on everything but the outline, so
+    toggling it or picking another color reruns only this step: ~5–50 ms
+    from 64² to 1024², ~200 ms for 1024² noise.
+  - Tested in `outline.test.ts` with ASCII pictures, plus random sprites:
+    pieces of outline and of the rest unchanged, only outline pixels
+    changed (each to a neighbor's label), and a second run changes
+    nothing.
 - Applying (`ui/fileCommands.ts`):
   - `openPixelatedImage`: `openIndexedImageEdit` with the chosen palette, or
     the generated colors named after the image.
@@ -1245,7 +1321,8 @@ storage without updating this section and the palette-swap design.
   to `--out` (`io/png.ts`'s `encodeIndexedPng`: entry 0 transparent, then
   the result's colors). Options mirror the dialog and default to its
   defaults (`--flatness`/`--detail` for flat sampling; `--dither` with
-  dominant or flat sampling warns that it's ignored). It refuses, before
+  dominant or flat sampling warns that it's ignored; `--outline auto` or a
+  color thins the outline, and says when auto finds none). It refuses, before
   writing anything, an `--out` that would
   replace a source or two inputs sharing a name. Under `pnpm pixelate`,
   relative paths resolve against the caller's directory (`INIT_CWD`).

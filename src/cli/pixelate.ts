@@ -1,9 +1,9 @@
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { toHex, type Rgba } from '../core/color.ts';
+import { parseHex, toHex, type Rgba } from '../core/color.ts';
 import { MAX_PALETTE_COLORS } from '../core/palette.ts';
-import { createPixelator, type Sampling } from '../core/pixelate.ts';
+import { createPixelator, type OutlineChoice, type Sampling } from '../core/pixelate.ts';
 import type { Dither } from '../core/quantize.ts';
 import { parsePaletteText } from '../io/paletteFormats.ts';
 import { decodePng, encodeIndexedPng } from '../io/png.ts';
@@ -31,6 +31,9 @@ Options (defaults are the dialog's):
   --dither <mode>        none | ordered | diffusion (none; dominant and flat
                          sampling are never dithered)
   --strength <0-100>     dithering strength, in percent (50)
+  --outline <color>      thin the outline where it came out 2 pixels thick:
+                         auto (find it), or a color such as #1a1c2c (the
+                         result's color nearest it); off when absent
   -h, --help             show this`;
 
 /**
@@ -55,6 +58,16 @@ function oneOf<T extends string>(name: string, text: string, choices: readonly T
   const choice = choices.find((c) => c === text);
   if (!choice) throw new UsageError(`--${name} must be one of ${choices.join(', ')}`);
   return choice;
+}
+
+function outlineChoice(text: string | undefined): OutlineChoice {
+  if (text === undefined || text === 'off') return 'off';
+  if (text === 'auto') return 'auto';
+  try {
+    return parseHex(text);
+  } catch {
+    throw new UsageError('--outline must be auto, off or a color such as #1a1c2c');
+  }
 }
 
 /** For comparing paths: Windows file names ignore case. */
@@ -88,6 +101,7 @@ async function main(args: string[]): Promise<number> {
       palette: { type: 'string' },
       dither: { type: 'string', default: 'none' },
       strength: { type: 'string', default: '50' },
+      outline: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -111,6 +125,7 @@ async function main(args: string[]): Promise<number> {
   }
   const flatness = integer('flatness', values.flatness, 0, 100) / 100;
   const detail = integer('detail', values.detail, 0, 100) / 100;
+  const outline = outlineChoice(values.outline);
   let colors: Rgba[] | null = null;
   if (values.palette) {
     const path = resolve(base, values.palette);
@@ -136,12 +151,14 @@ async function main(args: string[]): Promise<number> {
     const name = basename(input);
     try {
       const source = await decodePng(readFileSync(input), MAX_SOURCE_PIXELS);
-      const result = createPixelator(source)({ width, height, sampling, colors, colorCount, dither, ditherStrength, flatness, detail });
+      const result = createPixelator(source)({ width, height, sampling, colors, colorCount, dither, ditherStrength, flatness, detail, outline });
       writeFileSync(targets[i], await encodeIndexedPng(result, result.colors));
       if (Math.abs((source.width * height) / (source.height * width) - 1) > 0.01) {
         console.error(`warning: ${name} is ${source.width}×${source.height}, stretched to ${width}×${height}`);
       }
-      console.log(`${name}  ${source.width}×${source.height} → ${width}×${height}  ${result.colors.map(toHex).join(' ')}`);
+      if (outline === 'auto' && result.outline === undefined) console.error(`warning: ${name}: no outline found, so none was thinned`);
+      const thinned = result.outline === undefined ? '' : `  outline ${toHex(result.outline)}`;
+      console.log(`${name}  ${source.width}×${source.height} → ${width}×${height}  ${result.colors.map(toHex).join(' ')}${thinned}`);
     } catch (error) {
       failed++;
       console.error(`${name}: ${error instanceof Error ? error.message : String(error)}`);

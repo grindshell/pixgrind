@@ -1,6 +1,7 @@
 import type { Rgba } from './color.ts';
 import type { IndexedImage, RgbaImage } from './image.ts';
 import { flatResample } from './flatResample.ts';
+import { findOutline, nearestLabel, outlineLabels, thinOutline } from './outline.ts';
 import { checkDocumentSize } from './pixelDocument.ts';
 import { ALPHA_THRESHOLD, colorMatcher, generatePalette, quantizeImage, type ColorMatcher, type Dither } from './quantize.ts';
 import { averageResample, dominantResample, nearestResample, type SourceRegion } from './resample.ts';
@@ -8,7 +9,8 @@ import { averageResample, dominantResample, nearestResample, type SourceRegion }
 /*
  * Pixelating: turning an image (typically a large photo) into pixel art, a
  * small grid of pixels in a few colors. Resample to the size, choose or
- * generate the colors, then map pixels to them, dithered or not.
+ * generate the colors, then map pixels to them, dithered or not. Then,
+ * optionally, thin the outline where it came out doubled.
  */
 
 /** How each pixel samples its cell of the source image. */
@@ -42,11 +44,22 @@ export interface PixelateOptions {
   flatness: number;
   /** For flat sampling (see `FlatSettings`), 0–1. */
   detail: number;
+  /** Which outline to thin to 1 pixel where it came out doubled (see `OutlineChoice`). */
+  outline: OutlineChoice;
 }
+
+/**
+ * Outlines thinned after pixelating (see `thinOutline`): `off`; `auto`, the
+ * one `findOutline` finds, if any; or a color, the result's color nearest it
+ * among those its pixels use.
+ */
+export type OutlineChoice = 'off' | 'auto' | Rgba;
 
 /** A pixelated image: indices into `colors`. Generated colors include only those used. */
 export interface PixelatedImage extends IndexedImage {
   colors: Rgba[];
+  /** The color of the outline thinned, when one was. */
+  outline?: Rgba;
 }
 
 /** Pixelates one source image with any options. */
@@ -60,6 +73,9 @@ export type Pixelator = (options: PixelateOptions) => PixelatedImage;
 export function createPixelator(source: RgbaImage): Pixelator {
   let sampled: { key: string; image: RgbaImage } | null = null;
   let generated: { key: string; colors: Rgba[] } | null = null;
+  let pixelated: { key: string; image: PixelatedImage } | null = null;
+  /** The averages for thinning outlines after center-pixel sampling. */
+  let averaged: { key: string; image: RgbaImage } | null = null;
 
   return (options) => {
     const { width, height, sampling } = options;
@@ -73,42 +89,94 @@ export function createPixelator(source: RgbaImage): Pixelator {
       return sampled.image;
     };
 
-    let colors: readonly Rgba[];
-    if (options.colors) {
-      colors = options.colors;
-    } else {
-      const key = `${sampleKey} ${options.colorCount}`;
-      if (generated?.key !== key) generated = { key, colors: generatePalette(resampled(), options.colorCount) };
-      colors = generated.colors;
+    // Everything but the outline, which only changes the last step. Given colors and a count are told
+    // apart by name: black alone (0x000000ff) is 255 too.
+    const { colors: given, colorCount, dither, ditherStrength, flatness, detail } = options;
+    const colorsSource = given ? `given ${given.join(' ')}` : `generated ${colorCount}`;
+    const key = [sampleKey, sampling, colorsSource, dither, ditherStrength, flatness, detail].join('|');
+    if (pixelated?.key !== key) {
+      let colors: readonly Rgba[];
+      if (given) {
+        colors = given;
+      } else {
+        const colorsKey = `${sampleKey} ${colorCount}`;
+        if (generated?.key !== colorsKey) generated = { key: colorsKey, colors: generatePalette(resampled(), colorCount) };
+        colors = generated.colors;
+      }
+      pixelated = { key, image: pixelateWith(source, options, region, colors, resampled) };
     }
-    // Only when no pixel is opaque enough to have a color.
-    if (colors.length === 0) return { width, height, colors: [], pixels: new Uint8Array(width * height) };
 
-    const match = matcherFor(colors);
-    let image: PixelatedImage;
-    if (sampling === 'flat') {
-      const averaged = resampled();
-      const first = { averaged, pixels: quantizeImage(averaged, match), matcher: match };
-      // Generated colors move to fit the flat areas; given ones stay as they are.
-      image = { width, height, ...flatResample(source, first, options, !options.colors, region) };
-    } else {
-      const pixels =
-        sampling === 'dominant'
-          ? dominantResample(
-              source,
-              width,
-              height,
-              (o) => {
-                const { data } = source;
-                return data[o + 3] < ALPHA_THRESHOLD ? 0 : match.nearest(data[o], data[o + 1], data[o + 2]);
-              },
-              region,
-            )
-          : quantizeImage(resampled(), match, options.dither, options.ditherStrength);
-      image = { width, height, colors: [...colors], pixels };
+    let image = pixelated.image;
+    const outline =
+      options.outline === 'off' || image.colors.length === 0
+        ? 0
+        : options.outline === 'auto'
+          ? findOutline(image, image.colors)
+          : nearestLabel(image, image.colors, options.outline);
+    if (outline !== 0) {
+      // The averages say which pixel of a doubled pair the outline covered more of.
+      let guide: RgbaImage;
+      if (sampling !== 'nearest') {
+        guide = resampled();
+      } else {
+        if (averaged?.key !== sampleKey) averaged = { key: sampleKey, image: averageResample(source, width, height, region) };
+        guide = averaged.image;
+      }
+      const pixels = thinOutline(image, outline, image.colors, guide);
+      image = { ...image, pixels, outline: image.colors[mainOutlineLabel(pixels, image.colors, outline) - 1] };
     }
-    return options.colors ? image : usedColorsOnly(image);
+    return given ? image : usedColorsOnly(image);
   };
+}
+
+/**
+ * The outline's label, or when thinning took all of its pixels (an outline
+ * split between two next to identical colors), the outline color with the
+ * most pixels left.
+ */
+function mainOutlineLabel(pixels: Uint8Array, colors: readonly Rgba[], outline: number): number {
+  const counts = new Uint32Array(256);
+  for (let i = 0; i < pixels.length; i++) counts[pixels[i]]++;
+  if (counts[outline] > 0) return outline;
+  const members = outlineLabels(colors, outline);
+  let best = outline;
+  for (let label = 1; label < 256; label++) if (members[label] && counts[label] > counts[best]) best = label;
+  return best;
+}
+
+/** Steps 1 and 3: the pixels in `colors` (all of them; flat sampling may move generated ones). */
+function pixelateWith(
+  source: RgbaImage,
+  options: PixelateOptions,
+  region: SourceRegion,
+  colors: readonly Rgba[],
+  resampled: () => RgbaImage,
+): PixelatedImage {
+  const { width, height, sampling } = options;
+  // Only when no pixel is opaque enough to have a color.
+  if (colors.length === 0) return { width, height, colors: [], pixels: new Uint8Array(width * height) };
+
+  const match = matcherFor(colors);
+  if (sampling === 'flat') {
+    const averaged = resampled();
+    const first = { averaged, pixels: quantizeImage(averaged, match), matcher: match };
+    // Generated colors move to fit the flat areas; given ones stay as they are.
+    return { width, height, ...flatResample(source, first, options, !options.colors, region) };
+  }
+  const pixels =
+    sampling === 'dominant'
+      ? dominantResample(
+          source,
+          width,
+          height,
+          (o) => {
+            const { data } = source;
+            return data[o + 3] < ALPHA_THRESHOLD ? 0 : match.nearest(data[o], data[o + 1], data[o + 2]);
+          },
+          region,
+        )
+      : quantizeImage(resampled(), match, options.dither, options.ditherStrength);
+  return { width, height, colors: [...colors], pixels };
 }
 
 /**
