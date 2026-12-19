@@ -1258,13 +1258,14 @@ storage without updating this section and the palette-swap design.
     of shades 10 or more; at 12, a canopy's dark greens passed as an
     outline.
   - `findOutline` needs a silhouette. The outside is transparency plus a
-    color filling ¾ of the image's border (`outsideLabels`; never the
-    outline itself). It picks the color whose group (it and the colors
-    `outlineLabels` counts with it) most of the silhouette's edge is drawn
-    in, if that's at least a quarter of it, drawn as lines there (at least
-    half outside 3×3 blocks of the group) and at least 24 levels darker on
-    average than what the group borders inside (`isOutline`; borders
-    within the group don't count). Ties go to the color with more of the
+    color filling ¾ of the image's border (`outsideLabels`). A similar
+    background color stays out of the outline group during detection,
+    thinning and reporting unless picked explicitly. `findOutline` picks
+    the group covering the most of the silhouette's edge. It must cover
+    at least a quarter of the edge, run as lines there (at least half
+    outside 3×3 blocks of the group) and be at least 24 levels darker on
+    average than what it borders inside (`isOutline` ignores borders
+    within the group). Ties go to the color with more of the
     edge itself, and at most 8 groups are checked. Tiles and scenes have
     none.
   - Only doubled pixels may go: in a 2×2 block of outline, or the corner of

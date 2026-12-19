@@ -166,6 +166,22 @@ describe('pixelateImage', () => {
     expect(Array.from(empty.pixels)).toEqual([0, 0]);
   });
 
+  it('reports the remaining outline shade when the picked shade disappears against a similar background', () => {
+    const [background, outer, inner, fill] = [0x1c1e2eff, 0x1a1c2cff, 0x191b2bff, 0xf4c8a0ff];
+    const rows = Array.from({ length: 10 }, (_, y) =>
+      Array.from({ length: 10 }, (_, x) => {
+        const edge = Math.min(x, y, 9 - x, 9 - y);
+        return edge === 0 ? background : edge === 1 ? outer : edge === 2 ? inner : fill;
+      }),
+    );
+    const pixelate = createPixelator(enlarged(rows, 5));
+    for (const outline of ['auto', inner] as const) {
+      const result = pixelate(options({ width: 10, height: 10, sampling: 'dominant', outline }));
+      expect(result.outline).toBe(outer);
+      expect(colorsOf(result)).toEqual(rows.flat().map((c) => (c === inner ? fill : c)));
+    }
+  });
+
   it('refuses sizes a document can’t have', () => {
     const source = enlarged(SPRITE, 1);
     expect(() => pixelateImage(source, options({ width: 0 }))).toThrow(RangeError);

@@ -1,7 +1,7 @@
 import type { Rgba } from './color.ts';
 import type { IndexedImage, RgbaImage } from './image.ts';
 import { flatResample } from './flatResample.ts';
-import { findOutline, nearestLabel, outlineLabels, thinOutline } from './outline.ts';
+import { findOutline, nearestLabel, outlineLabels, outsideLabels, thinOutline } from './outline.ts';
 import { checkDocumentSize } from './pixelDocument.ts';
 import { ALPHA_THRESHOLD, colorMatcher, generatePalette, quantizeImage, type ColorMatcher, type Dither } from './quantize.ts';
 import { averageResample, dominantResample, nearestResample, type SourceRegion } from './resample.ts';
@@ -123,7 +123,7 @@ export function createPixelator(source: RgbaImage): Pixelator {
         guide = averaged.image;
       }
       const pixels = thinOutline(image, outline, image.colors, guide);
-      image = { ...image, pixels, outline: image.colors[mainOutlineLabel(pixels, image.colors, outline) - 1] };
+      image = { ...image, pixels, outline: image.colors[mainOutlineLabel(image, pixels, outline) - 1] };
     }
     return given ? image : usedColorsOnly(image);
   };
@@ -134,11 +134,11 @@ export function createPixelator(source: RgbaImage): Pixelator {
  * split between two next to identical colors), the outline color with the
  * most pixels left.
  */
-function mainOutlineLabel(pixels: Uint8Array, colors: readonly Rgba[], outline: number): number {
+function mainOutlineLabel(image: PixelatedImage, pixels: Uint8Array, outline: number): number {
   const counts = new Uint32Array(256);
   for (let i = 0; i < pixels.length; i++) counts[pixels[i]]++;
   if (counts[outline] > 0) return outline;
-  const members = outlineLabels(colors, outline);
+  const members = outlineLabels(image.colors, outline, outsideLabels(image));
   let best = outline;
   for (let label = 1; label < 256; label++) if (members[label] && counts[label] > counts[best]) best = label;
   return best;

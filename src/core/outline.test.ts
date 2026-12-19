@@ -108,6 +108,31 @@ describe('findOutline', () => {
     expect(outsideLabels(image(SPRITE.map((row) => row.replaceAll('.', 'w'))))[KEYS.indexOf('w')]).toBe(1);
   });
 
+  it('keeps a nearly identical background separate when finding and thinning a doubled outline', () => {
+    // % and # would normally count as one outline, but % fills the border.
+    const ring = [
+      '%%%%%%%%',
+      '%######%',
+      '%######%',
+      '%##aa##%',
+      '%##aa##%',
+      '%######%',
+      '%######%',
+      '%%%%%%%%',
+    ];
+    expect(findOutline(image(ring), COLORS)).toBe(1);
+    expect(thinned(ring)).toEqual([
+      '%%%%%%%%',
+      '%######%',
+      '%#aaaa#%',
+      '%#aaaa#%',
+      '%#aaaa#%',
+      '%#aaaa#%',
+      '%######%',
+      '%%%%%%%%',
+    ]);
+  });
+
   it('finds none in a figure without one', () => {
     expect(findOutline(image(SPRITE.map((row) => row.replaceAll('#', 'a'))), COLORS)).toBe(0);
   });

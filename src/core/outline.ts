@@ -199,7 +199,7 @@ export function findOutline(image: IndexedImage, colors: readonly Rgba[]): numbe
   const candidates: number[] = [];
   for (let label = 1; label <= colors.length; label++) {
     if (outside[label]) continue;
-    groups[label] = outlineLabels(colors, label);
+    groups[label] = outlineLabels(colors, label, outside);
     for (let m = 1; m <= colors.length; m++) if (groups[label][m]) groupEdge[label] += edge[m];
     if (edge[label] > 0 && groupEdge[label] >= MIN_SILHOUETTE_SHARE * silhouette) candidates.push(label);
   }
@@ -299,7 +299,10 @@ export function thinOutline(image: IndexedImage, outline: number, colors: readon
   const count = width * height;
   const labels = image.pixels.slice();
   if (outline === 0) return labels;
-  const members = outlineLabels(colors, outline);
+  const outside = outsideLabels(image);
+  // An explicit choice wins even when that label fills the border.
+  outside[outline] = 0;
+  const members = outlineLabels(colors, outline, outside);
   const mask = new Uint8Array(count);
   for (let p = 0; p < count; p++) mask[p] = members[labels[p]];
 
@@ -314,9 +317,6 @@ export function thinOutline(image: IndexedImage, outline: number, colors: readon
   };
 
   // What may go: doubled pixels, nothing else can.
-  const outside = outsideLabels(image);
-  // The outline is never the background, even when it fills much of the border.
-  for (let label = 1; label < 256; label++) if (members[label]) outside[label] = 0;
   const isOutside = (x: number, y: number) => inside(x, y) && outside[labels[y * width + x]] === 1;
   const solid = inSolidBlock({ width, height, pixels: mask });
   const removable = new Uint8Array(count);
@@ -410,13 +410,13 @@ export function thinOutline(image: IndexedImage, outline: number, colors: readon
  */
 const SAME_OUTLINE = 6;
 
-/** Per label, whether it's the outline: `outline` and colors next to indistinguishable from it. */
-export function outlineLabels(colors: readonly Rgba[], outline: number): Uint8Array {
+/** The chosen label and its near matches, excluding any match that serves as the background. */
+export function outlineLabels(colors: readonly Rgba[], outline: number, outside?: Uint8Array): Uint8Array {
   const members = new Uint8Array(256);
   if (outline === 0) return members;
   const color = colors[outline - 1];
   colors.forEach((c, i) => {
-    if (colorDistance(c, color) <= 9 * SAME_OUTLINE ** 2) members[i + 1] = 1;
+    if (!outside?.[i + 1] && colorDistance(c, color) <= 9 * SAME_OUTLINE ** 2) members[i + 1] = 1;
   });
   members[outline] = 1;
   return members;
