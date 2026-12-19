@@ -2,6 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'n
 import { basename, extname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { parseHex, toHex, type Rgba } from '../core/color.ts';
+import { DETAIL_SIZE, MAX_DETAIL_SIZE } from '../core/outline.ts';
 import { MAX_PALETTE_COLORS } from '../core/palette.ts';
 import { createPixelator, type OutlineChoice, type Sampling } from '../core/pixelate.ts';
 import type { Dither } from '../core/quantize.ts';
@@ -34,6 +35,9 @@ Options (defaults are the dialog's):
   --outline <color>      thin the outline where it came out 2 pixels thick:
                          auto (find it), or a color such as #1a1c2c (the
                          result's color nearest it); off when absent
+  --outline-detail <n>   with --outline: pieces of outline this many pixels
+                         across or fewer, such as eyes, keep their shape (${DETAIL_SIZE};
+                         more for sprites drawn at more detail)
   -h, --help             show this`;
 
 /**
@@ -102,6 +106,7 @@ async function main(args: string[]): Promise<number> {
       dither: { type: 'string', default: 'none' },
       strength: { type: 'string', default: '50' },
       outline: { type: 'string' },
+      'outline-detail': { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -126,6 +131,9 @@ async function main(args: string[]): Promise<number> {
   const flatness = integer('flatness', values.flatness, 0, 100) / 100;
   const detail = integer('detail', values.detail, 0, 100) / 100;
   const outline = outlineChoice(values.outline);
+  const detailText = values['outline-detail'];
+  const outlineDetail = detailText === undefined ? DETAIL_SIZE : integer('outline-detail', detailText, 1, MAX_DETAIL_SIZE);
+  if (outline === 'off' && detailText !== undefined) console.error('warning: no outline is thinned without --outline, so --outline-detail is ignored');
   let colors: Rgba[] | null = null;
   if (values.palette) {
     const path = resolve(base, values.palette);
@@ -151,7 +159,7 @@ async function main(args: string[]): Promise<number> {
     const name = basename(input);
     try {
       const source = await decodePng(readFileSync(input), MAX_SOURCE_PIXELS);
-      const result = createPixelator(source)({ width, height, sampling, colors, colorCount, dither, ditherStrength, flatness, detail, outline });
+      const result = createPixelator(source)({ width, height, sampling, colors, colorCount, dither, ditherStrength, flatness, detail, outline, outlineDetail });
       writeFileSync(targets[i], await encodeIndexedPng(result, result.colors));
       if (Math.abs((source.width * height) / (source.height * width) - 1) > 0.01) {
         console.error(`warning: ${name} is ${source.width}×${source.height}, stretched to ${width}×${height}`);

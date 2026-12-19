@@ -22,9 +22,9 @@ function show({ width, pixels }: { width: number; pixels: Uint8Array }): string[
   return Array.from({ length: pixels.length / width }, (_, y) => Array.from(pixels.subarray(y * width, (y + 1) * width), (label) => KEYS[label]).join(''));
 }
 
-function thinned(rows: string[], guide: RgbaImage | null = null): string[] {
+function thinned(rows: string[], guide: RgbaImage | null = null, detailSize?: number): string[] {
   const source = image(rows);
-  return show({ width: source.width, pixels: thinOutline(source, 1, COLORS, guide) });
+  return show({ width: source.width, pixels: thinOutline(source, 1, COLORS, guide, detailSize) });
 }
 
 /** sRGB → linear light, and back. */
@@ -322,6 +322,40 @@ describe('thinOutline', () => {
       'bbbbbb#aaa',
       'bbbbbbbaaa',
     ]);
+  });
+
+  it('keeps details as large as it is told to', () => {
+    // An eye 4 across and 5 down, as sprites drawn at twice the detail have: too large for a detail
+    // at first, so it's thinned like a doubled line, hollow, and its glint spreads.
+    const face = [
+      '..........',
+      '.########.',
+      '.#aaaaaa#.',
+      '.#aa##aa#.',
+      '.#aa#w#a#.',
+      '.#a####a#.',
+      '.#a####a#.',
+      '.#aa##aa#.',
+      '.#aaaaaa#.',
+      '.########.',
+      '..........',
+    ];
+    const hollow = [
+      '..........',
+      '.########.',
+      '.#aaaaaa#.',
+      '.#aaa#aa#.',
+      '.#aa#w#a#.',
+      '.#aa#w#a#.',
+      '.#aa###a#.',
+      '.#aaaaaa#.',
+      '.#aaaaaa#.',
+      '.########.',
+      '..........',
+    ];
+    expect(thinned(face)).toEqual(hollow);
+    expect(thinned(face, null, 4)).toEqual(hollow);
+    expect(thinned(face, null, 5)).toEqual(face);
   });
 
   it('rechecks square corners whose arms were cut short, so a second run changes nothing', () => {

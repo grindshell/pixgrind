@@ -166,6 +166,17 @@ describe('pixelateImage', () => {
     expect(Array.from(empty.pixels)).toEqual([0, 0]);
   });
 
+  it('keeps pieces of outline as large as asked when thinning it', () => {
+    const [dark, skin, white] = [0x1a1c2cff, 0xf4c8a0ff, 0xffffffff];
+    // A face with an eye 4 across and 5 down, enlarged, so sampling gives it back exactly.
+    const face = ['.########.', '.#aaaaaa#.', '.#aa##aa#.', '.#aa#w#a#.', '.#a####a#.', '.#a####a#.', '.#aa##aa#.', '.#aaaaaa#.', '.########.'];
+    const rows = face.map((row) => [...row].map((c) => ({ '.': CLEAR, '#': dark, a: skin, w: white })[c] as Rgba));
+    const settings = options({ width: 10, height: 9, sampling: 'dominant', colors: [dark, skin, white], outline: 'auto' });
+    const pixelate = createPixelator(enlarged(rows, 5));
+    expect(colorsOf(pixelate(settings))).not.toEqual(rows.flat());
+    expect(colorsOf(pixelate({ ...settings, outlineDetail: 5 }))).toEqual(rows.flat());
+  });
+
   it('reports the remaining outline shade when the picked shade disappears against a similar background', () => {
     const [background, outer, inner, fill] = [0x1c1e2eff, 0x1a1c2cff, 0x191b2bff, 0xf4c8a0ff];
     const rows = Array.from({ length: 10 }, (_, y) =>
@@ -212,6 +223,7 @@ describe('createPixelator', () => {
       { width: 10, height: 6, sampling: 'flat', colors: [0x000000ff, 0x808080ff, 0xffffffff], outline: 0x000000ff },
       { width: 10, height: 6, sampling: 'flat', colors: [0x000000ff, 0x808080ff, 0xffffffff], outline: 'auto' },
       { width: 10, height: 6, sampling: 'nearest', colorCount: 4, outline: 0x000000ff },
+      { width: 10, height: 6, sampling: 'nearest', colorCount: 4, outline: 0x000000ff, outlineDetail: 6 },
       // 255 colors to generate, and black alone (0x000000ff, which is 255 too), both ways.
       { width: 8, height: 6, colorCount: 255 },
       { width: 8, height: 6, colors: [0x000000ff] },

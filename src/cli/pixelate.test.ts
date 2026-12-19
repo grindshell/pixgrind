@@ -73,6 +73,24 @@ describe('pixelate command', () => {
     expect(run('--out', out, '--width', '4', '--height', '4', '--outline', 'auto', tile).stderr).toContain('tile.png: no outline found');
   });
 
+  it('keeps pieces of outline as large as asked when thinning it', async () => {
+    // A face with an eye 4 across and 5 down, enlarged 5 times, so sampling gives it back exactly.
+    const face = ['.########.', '.#aaaaaa#.', '.#aa##aa#.', '.#aa#w#a#.', '.#a####a#.', '.#a####a#.', '.#aa##aa#.', '.#aaaaaa#.', '.########.'];
+    const pixels = Uint8Array.from({ length: 50 * 45 }, (_, i) => '.#aw'.indexOf(face[Math.floor(i / 50 / 5)][Math.floor((i % 50) / 5)]));
+    const eye = join(dir, 'eye');
+    mkdirSync(eye);
+    writeFileSync(join(eye, 'face.png'), await encodeIndexedPng({ width: 50, height: 45, pixels }, [0x1a1c2cff, 0xf4c8a0ff, 0xffffffff]));
+    const out = join(dir, 'out');
+    const darks = async (...options: string[]) => {
+      expect(run('--out', out, '--width', '10', '--height', '9', '--sampling', 'dominant', '--colors', '3', '--outline', 'auto', ...options, eye).stderr).toBe('');
+      const { data } = await decodePng(readFileSync(join(out, 'face.png')), 1 << 20);
+      return Array.from({ length: 90 }, (_, i) => data[i * 4] === 0x1a).filter(Boolean).length;
+    };
+    const drawn = face.join('').split('#').length - 1;
+    expect(await darks()).toBeLessThan(drawn);
+    expect(await darks('--outline-detail', '5')).toBe(drawn);
+  });
+
   it('refuses to write over its sources, before writing anything', () => {
     const before = readFileSync(source);
     const result = run('--out', dir, source);
@@ -90,5 +108,8 @@ describe('pixelate command', () => {
     const outline = run('--out', out, '--outline', 'dark', source);
     expect(outline.status).toBe(2);
     expect(outline.stderr).toContain('--outline must be auto, off or a color');
+    expect(run('--out', out, '--outline', 'auto', '--outline-detail', '0', source).stderr).toContain('--outline-detail must be a whole number from 1 to 16');
+    // Without an outline to thin, a detail size does nothing, and says so.
+    expect(run('--out', out, '--outline-detail', '5', source).stderr).toContain('--outline-detail is ignored');
   });
 });

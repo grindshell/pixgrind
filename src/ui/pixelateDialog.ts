@@ -1,5 +1,6 @@
 import { alpha, blue, green, red, toHex, type Rgba } from '../core/color.ts';
 import type { RgbaImage } from '../core/image.ts';
+import { DETAIL_SIZE, MAX_DETAIL_SIZE } from '../core/outline.ts';
 import { BUILTIN_PALETTES, MAX_PALETTE_COLORS, type Palette } from '../core/palette.ts';
 import { createPixelator, type PixelatedImage, type Pixelator, type Sampling } from '../core/pixelate.ts';
 import { MAX_DOCUMENT_SIZE } from '../core/pixelDocument.ts';
@@ -56,6 +57,8 @@ interface Settings {
   detail: number;
   /** Thin the outline where it came out doubled. */
   thinOutline: boolean;
+  /** Pieces of outline this small or smaller keep their shape when it's thinned. */
+  outlineDetail: number;
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -69,6 +72,7 @@ const DEFAULT_SETTINGS: Settings = {
   flatness: 0.5,
   detail: 0.5,
   thinOutline: false,
+  outlineDetail: DETAIL_SIZE,
 };
 
 /** Size slider resolution. Its scale is logarithmic, so small sizes get as much travel as large ones. */
@@ -367,6 +371,12 @@ export function createPixelateDialog(editor: Editor, library: PaletteLibrary): P
   outlineSwatches.setAttribute('role', 'group');
   outlineSwatches.setAttribute('aria-label', 'Outline color');
   const outlineRow = fieldRow(autoOutline, outlineSwatches);
+  const detailField = numberField('Details', 1, MAX_DETAIL_SIZE, (size) => {
+    settings.outlineDetail = size;
+    schedule();
+  });
+  detailField.label.title = `Pieces of outline this many pixels across or fewer, such as eyes, keep their shape (${DETAIL_SIZE}; more for art drawn at more detail)`;
+  const detailRow = fieldRow(detailField.label);
   const outlineNote = el('p', 'panel-note');
 
   const syncControls = () => {
@@ -385,7 +395,8 @@ export function createPixelateDialog(editor: Editor, library: PaletteLibrary): P
     strength.set(Math.round(settings.ditherStrength * 100), `${Math.round(settings.ditherStrength * 100)}%`);
     ditherNote.textContent = undithered ? `${SAMPLINGS[settings.sampling].label} sampling picks whole palette colors, so it isn’t dithered.` : '';
     thin.input.checked = settings.thinOutline;
-    outlineRow.hidden = outlineNote.hidden = !settings.thinOutline;
+    detailField.set(settings.outlineDetail);
+    outlineRow.hidden = detailRow.hidden = outlineNote.hidden = !settings.thinOutline;
   };
 
   /* ---- Preview ---- */
@@ -409,6 +420,7 @@ export function createPixelateDialog(editor: Editor, library: PaletteLibrary): P
         flatness: settings.flatness,
         detail: settings.detail,
         outline: settings.thinOutline ? (outlineColor ?? 'auto') : 'off',
+        outlineDetail: settings.outlineDetail,
       });
       status.textContent = '';
     } catch (error) {
@@ -578,7 +590,7 @@ export function createPixelateDialog(editor: Editor, library: PaletteLibrary): P
     section('Sampling', samplingSelect, flatness.row, detail.row, samplingNote),
     section('Colors', paletteSelect, countRow, swatches, colorsNote),
     section('Dithering', ditherSelect, strength.row, ditherNote),
-    section('Outline', thin.label, outlineRow, outlineNote),
+    section('Outline', thin.label, outlineRow, detailRow, outlineNote),
   );
   const body = el('div', 'dialog-body');
   body.append(previews, controls);

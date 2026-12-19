@@ -18,8 +18,9 @@ import type { IndexedImage, RgbaImage } from './image.ts';
  * - What stays put: dark areas in the outline's color (pixels in a 3×3 block
  *   of it), the silhouette (outline pixels touching the outside: transparency,
  *   or a background color filling most of the image's border), small details
- *   (pieces 3×3 or smaller, such as eyes, even touching a line at a corner),
- *   and square corners. Silhouette
+ *   (pieces 3×3 or smaller, such as eyes, even touching a line at a corner;
+ *   a larger size can be given for images drawn at more detail), and square
+ *   corners. Silhouette
  *   pixels filling the inside corner between two straight lines (fillets) go
  *   to the outside, first.
  * - Of a doubled pair, the pixel whose cell the outline covered less goes
@@ -281,8 +282,14 @@ export function nearestLabel(image: IndexedImage, colors: readonly Rgba[], color
   return best;
 }
 
-/** Pieces of outline this small or smaller, across and down, are details (eyes, buttons) and keep their shape. */
-const DETAIL_SIZE = 3;
+/**
+ * Pieces of outline this small or smaller, across and down, are details
+ * (eyes, buttons) and keep their shape, unless `thinOutline` is given another
+ * size: sprites drawn at twice the detail have eyes 4 or 5 pixels across.
+ */
+export const DETAIL_SIZE = 3;
+/** The largest detail size offered: a piece of outline larger than this is no detail. */
+export const MAX_DETAIL_SIZE = 16;
 /** How far along the line, in pixels, each pixel's coverage is averaged with its side's. */
 const SMOOTHING = 2;
 /** Coverages are compared in steps this fine, so tiny differences don't decide against a steady order. */
@@ -292,9 +299,17 @@ const COVERAGE_STEPS = 256;
  * The image with its outline (pixels labeled `outline`) thinned to 1 pixel
  * where it's doubled (see the top of this file). `guide`, the cells'
  * averages at the image's size, says which pixel of a doubled pair the
- * outline covered more of; that one stays. Returns new pixels.
+ * outline covered more of; that one stays. Pieces of outline `detailSize`
+ * or smaller across and down keep their shape (see `keepDetails`). Returns
+ * new pixels.
  */
-export function thinOutline(image: IndexedImage, outline: number, colors: readonly Rgba[], guide: RgbaImage | null = null): Uint8Array {
+export function thinOutline(
+  image: IndexedImage,
+  outline: number,
+  colors: readonly Rgba[],
+  guide: RgbaImage | null = null,
+  detailSize = DETAIL_SIZE,
+): Uint8Array {
   const { width, height } = image;
   const count = width * height;
   const labels = image.pixels.slice();
@@ -335,7 +350,7 @@ export function thinOutline(image: IndexedImage, outline: number, colors: readon
     }
     removable[p] = doubled(bits) ? 1 : 0;
   }
-  keepDetails(mask, width, height, removable);
+  keepDetails(mask, width, height, removable, detailSize);
 
   // How much of each pixel's cell the outline covered, smoothed along its side of the line.
   const side = sidesOf(labels, mask, width, height);
@@ -476,13 +491,13 @@ function squareCorner(x: number, y: number, bits: number, at: (x: number, y: num
 }
 
 /**
- * Leaves details as they are: pieces of outline no larger than `DETAIL_SIZE`
+ * Leaves details as they are: pieces of outline no larger than `size`
  * across and down, on their own (8-connected), or dots (4-connected, with a
  * 2×2 block) touching the rest at one corner only, where it doesn't carry on
  * straight past them: an eye drawn next to a line of the face, not the end of
  * a line.
  */
-function keepDetails(mask: Uint8Array, width: number, height: number, removable: Uint8Array): void {
+function keepDetails(mask: Uint8Array, width: number, height: number, removable: Uint8Array, size: number): void {
   const at = (x: number, y: number) => x >= 0 && y >= 0 && x < width && y < height && mask[y * width + x] === 1;
   /** Piece `id`, of `members`, is a dot (see above). */
   const dot = (members: number[], id: number) => {
@@ -535,7 +550,7 @@ function keepDetails(mask: Uint8Array, width: number, height: number, removable:
           stack.push(q);
         }
       }
-      if (right - left >= DETAIL_SIZE || bottom - top >= DETAIL_SIZE) continue;
+      if (right - left >= size || bottom - top >= size) continue;
       if (sides && !dot(members, id)) continue;
       for (const p of members) removable[p] = 0;
     }

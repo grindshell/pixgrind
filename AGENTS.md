@@ -131,7 +131,8 @@ Built so far:
   - Outline: Thin doubled outlines (off by default) thins the outline to 1
     pixel where it came out 2 thick. Its color is found automatically
     (Auto) or picked from the result's colors; a note says which, or that
-    none was found.
+    none was found. Details (3 by default) is how many pixels across a
+    piece of outline, such as an eye, may be and still keep its shape.
   - Open as new image, or Add as layer (on the side being edited, its colors
     added to the palette). Both undoable. Settings are remembered for the
     session.
@@ -1275,6 +1276,12 @@ storage without updating this section and the palette-swap design.
     own, or dots with a 2×2 block touching the rest at one corner where it
     doesn't carry on straight past them: an eye by a brow), square corners
     of thin lines, and a pixel of each line end (`keepEnds`).
+  - The details' size is `PixelateOptions.outlineDetail`, from 1 to
+    `MAX_DETAIL_SIZE` (16), and `DETAIL_SIZE` (3) when absent. Sprites
+    drawn at twice the detail have eyes 4×4 to 4×5, which 3 thins like
+    doubled lines, hollow or to a stroke, and 5 keeps. 5 isn't the default,
+    since at ordinary detail a piece that size is more likely a doubled
+    line.
   - Simple-point thinning: a pixel goes only if that changes no
     8-connected piece of outline and no 4-connected piece of the rest
     (`NEIGHBORHOODS`), and not when it ends a line or a straight line needs
@@ -1323,9 +1330,10 @@ storage without updating this section and the palette-swap design.
   the result's colors). Options mirror the dialog and default to its
   defaults (`--flatness`/`--detail` for flat sampling; `--dither` with
   dominant or flat sampling warns that it's ignored; `--outline auto` or a
-  color thins the outline, and says when auto finds none). It refuses, before
-  writing anything, an `--out` that would
-  replace a source or two inputs sharing a name. Under `pnpm pixelate`,
+  color thins the outline, and says when auto finds none; `--outline-detail`
+  sets its details' size, and warns that it's ignored without `--outline`).
+  It refuses, before writing anything, an `--out` that would replace a
+  source or two inputs sharing a name. Under `pnpm pixelate`,
   relative paths resolve against the caller's directory (`INIT_CWD`).
   - Its decode (`decodePng`) is exact; the dialog's is not. Canvases
     premultiply alpha, so `decodeImageWithin` rounds translucent pixels'

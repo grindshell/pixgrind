@@ -149,11 +149,18 @@ paths are from the repository root.
 - STRENGTH
   - flags: `--strength`
   - description: Dithering strength, 0-100 percent (50)
+- OUTLINE
+  - flags: `--outline`
+  - description: Thin the outline where it came out 2 pixels thick: auto, or a color such as #1a1c2c (off)
+- OUTLINE_DETAIL
+  - flags: `--outline-detail`
+  - description: With --outline: pieces of outline this many pixels across or fewer, such as eyes, keep their shape, 1-16 (3)
 
 ```bash
 args=(--out "$OUT")
-for flag in width height sampling flatness detail colors palette dither strength; do
+for flag in width height sampling flatness detail colors palette dither strength outline outline-detail; do
   var=${flag^^}
+  var=${var//-/_}
   if [ -n "${!var}" ]; then
     args+=("--$flag" "${!var}")
   fi

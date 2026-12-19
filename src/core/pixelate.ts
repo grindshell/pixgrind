@@ -46,6 +46,12 @@ export interface PixelateOptions {
   detail: number;
   /** Which outline to thin to 1 pixel where it came out doubled (see `OutlineChoice`). */
   outline: OutlineChoice;
+  /**
+   * Pieces of the outline this small or smaller, across and down, keep their
+   * shape when it's thinned: details such as eyes. `DETAIL_SIZE` (3) when
+   * absent; more for images drawn at more detail.
+   */
+  outlineDetail?: number;
 }
 
 /**
@@ -122,7 +128,7 @@ export function createPixelator(source: RgbaImage): Pixelator {
         if (averaged?.key !== sampleKey) averaged = { key: sampleKey, image: averageResample(source, width, height, region) };
         guide = averaged.image;
       }
-      const pixels = thinOutline(image, outline, image.colors, guide);
+      const pixels = thinOutline(image, outline, image.colors, guide, options.outlineDetail);
       image = { ...image, pixels, outline: image.colors[mainOutlineLabel(image, pixels, outline) - 1] };
     }
     return given ? image : usedColorsOnly(image);
